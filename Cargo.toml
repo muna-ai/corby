@@ -1,0 +1,13 @@
+[package]
+name = "corby"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.82"
+description = "Inference colocation support library."
+license = "Apache-2.0"
+publish = false
+links = "corby"
+include = ["/src", "/include", "/build.rs", "/Cargo.toml"]
+
+[lib]
+name = "corby"
