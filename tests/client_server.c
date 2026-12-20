@@ -86,9 +86,9 @@ static int discardable(void) {
 }
 
 static int stream(void) {
-    const int32_t devices[] = { 0, 1 };
+    const int32_t devices[] = { 0 };
     cor_stream_scheduler_t* scheduler = NULL;
-    CHECK(cor_stream_scheduler_create(devices, 2, &scheduler) == COR_OK);
+    CHECK(cor_stream_scheduler_create(devices, 1, &scheduler) == COR_OK);
     cor_stream_scheduler_t* other = NULL;
     CHECK(cor_stream_scheduler_create(NULL, 0, &other) == COR_CONFLICT);
     CHECK(cor_stream_client_create(NULL, "model", &(cor_stream_client_t*){ NULL }) == COR_NOT_FOUND);
@@ -100,15 +100,17 @@ static int stream(void) {
         { .type = COR_STREAM_OBJECTIVE_TYPE_RATE, .target = { .type = COR_STREAM_VALUE_TYPE_FLOAT64, .data = { .f64 = 30.0 } } },
         { .type = COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT, .target = { .type = COR_STREAM_VALUE_TYPE_INT64, .data = { .i64 = 1 } } }
     };
-    CHECK(cor_stream_client_set_objectives(client, objectives, 2) == COR_OK);
+    // Only the rate objective is scheduled so far.
+    CHECK(cor_stream_client_set_objectives(client, objectives, 2) == COR_UNSUPPORTED);
+    CHECK(cor_stream_client_set_objectives(client, objectives, 1) == COR_OK);
     const cor_stream_objective_t repeated[] = { objectives[0], objectives[0] };
     CHECK(cor_stream_client_set_objectives(client, repeated, 2) == COR_INVALID_ARGUMENT);
 
     cor_stream_queue_t* compute = NULL;
     cor_stream_queue_t* transfer = NULL;
-    CHECK(cor_stream_queue_create(client, 2, COR_STREAM_TYPE_COMPUTE, 0, &compute) == COR_INVALID_ARGUMENT);
+    CHECK(cor_stream_queue_create(client, 1, COR_STREAM_TYPE_COMPUTE, 0, &compute) == COR_INVALID_ARGUMENT);
     CHECK(cor_stream_queue_create(client, 0, COR_STREAM_TYPE_COMPUTE, 0, &compute) == COR_OK);
-    CHECK(cor_stream_queue_create(client, 1, COR_STREAM_TYPE_TRANSFER, 0, &transfer) == COR_OK);
+    CHECK(cor_stream_queue_create(client, 0, COR_STREAM_TYPE_TRANSFER, 0, &transfer) == COR_OK);
 
     cor_stream_work_t* work = NULL;
     CHECK(cor_stream_work_create(7, &work) == COR_OK);
@@ -133,8 +135,16 @@ static int stream(void) {
     cor_stream_token_t* skipped = NULL;
     const cor_stream_token_t* failed_after[] = { failed };
     CHECK(cor_stream_submit(compute, NULL, failed_after, 1, launch, NULL, &skipped) == COR_OK);
-    CHECK(launches == 3);
+    CHECK(cor_stream_token_wait(failed) == COR_INTERNAL);
     CHECK(cor_stream_token_wait(skipped) == COR_INTERNAL);
+    CHECK(launches == 3);
+
+    // A failure skips its dependents alone. The queue still takes work.
+    cor_stream_token_t* resumed = NULL;
+    CHECK(cor_stream_submit(compute, work, NULL, 0, launch, NULL, &resumed) == COR_OK);
+    CHECK(cor_stream_token_wait(resumed) == COR_OK);
+    CHECK(launches == 4);
+    cor_stream_token_release(resumed);
     cor_stream_work_release(work);
 
     CHECK(cor_stream_client_release(client) == COR_BUSY);

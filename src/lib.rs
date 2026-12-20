@@ -225,16 +225,16 @@ mod tests {
         Allocator::unset_default().unwrap();
         allocator.release().unwrap();
 
-        let scheduler = Scheduler::new(&[0, 1]).unwrap();
+        // Device 0 alone, so the test fits a machine with one GPU or none.
+        let scheduler = Scheduler::new(&[0]).unwrap();
         assert_eq!(Scheduler::new(&[]).unwrap_err(), Error(Status::Conflict));
-        assert_eq!(Scheduler::new(&[1, 1]).unwrap_err(), Error(Status::InvalidArgument));
-        let other = Scheduler::new(&[2]).unwrap();
+        assert_eq!(Scheduler::new(&[0]).unwrap_err(), Error(Status::Conflict));
+        assert_eq!(Scheduler::new(&[0, 0]).unwrap_err(), Error(Status::InvalidArgument));
         scheduler.set_default().unwrap();
         let (scheduler, error) = scheduler.release().unwrap_err();
         assert_eq!(error, Error(Status::Busy));
         Scheduler::unset_default().unwrap();
         scheduler.release().unwrap();
-        drop(other);
         Scheduler::new(&[]).unwrap().release().unwrap();
     }
 }

@@ -53,7 +53,7 @@ static int discardable() {
 }
 
 static int stream() {
-    const auto devices = std::array<int32_t, 2>{ 0, 1 };
+    const auto devices = std::array<int32_t, 1>{ 0 };
     auto scheduler = corby::Scheduler::create(devices);
     CHECK(scheduler);
     CHECK(corby::Scheduler::create().status == COR_CONFLICT);
@@ -66,10 +66,12 @@ static int stream() {
             corby::objective(COR_STREAM_OBJECTIVE_TYPE_RATE, 30.0),
             corby::objective(COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT, 0.5)
         };
-        CHECK(client.value.set_objectives(objectives) == COR_OK);
-        CHECK(client.value.create_queue(2, COR_STREAM_TYPE_COMPUTE).status == COR_INVALID_ARGUMENT);
+        // Only the rate objective is scheduled so far.
+        CHECK(client.value.set_objectives(objectives) == COR_UNSUPPORTED);
+        CHECK(client.value.set_objectives(std::array{ objectives[0] }) == COR_OK);
+        CHECK(client.value.create_queue(1, COR_STREAM_TYPE_COMPUTE).status == COR_INVALID_ARGUMENT);
         auto compute = client.value.create_queue(0, COR_STREAM_TYPE_COMPUTE);
-        auto transfer = client.value.create_queue(1, COR_STREAM_TYPE_TRANSFER);
+        auto transfer = client.value.create_queue(0, COR_STREAM_TYPE_TRANSFER);
         CHECK(compute && transfer);
 
         auto work = corby::Work::create(7);
@@ -101,8 +103,8 @@ static int stream() {
             }
         );
         CHECK(launched);
-        CHECK(launches == 2);
         CHECK(corby::wait(launched.value) == COR_OK);
+        CHECK(launches == 2);
         CHECK(marker.use_count() == 2);
         CHECK(corby::wait(copied.value) == COR_OK);
         auto next = corby::submit(transfer.value, [](corby::Stream) {});
