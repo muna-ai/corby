@@ -172,11 +172,13 @@ cor_status_t cor_discardable_allocator_create(
  @abstract Release an allocator.
 
  @discussion Release an allocator and its memory.
- Returns `COR_BUSY` while any reference or access to one of its allocations exists, or while it is the default
- allocator. Only `COR_OK` consumes the handle.
+ Only `COR_OK` consumes the handle.
 
  @param allocator
  Allocator. Can be `NULL`, which does nothing.
+
+ @returns
+ `COR_BUSY` while any reference or access to one of its allocations exists, or while it is the default allocator.
 */
 cor_status_t cor_discardable_allocator_release(
     cor_discardable_allocator_t* allocator
@@ -204,13 +206,15 @@ cor_status_t cor_discardable_allocator_set_default(
  @abstract Get the allocator statistics.
 
  @discussion Get the allocator statistics.
- Returns `COR_NOT_FOUND` if `allocator` is `NULL` and the process has no default.
 
  @param allocator
  Allocator. Can be `NULL`, which selects the default allocator.
 
  @param result
  Allocator statistics. MUST NOT be `NULL`.
+
+ @returns
+ `COR_NOT_FOUND` if `allocator` is `NULL` and the process has no default.
 */
 cor_status_t cor_discardable_allocator_stats(
     const cor_discardable_allocator_t* allocator,
@@ -229,10 +233,6 @@ cor_status_t cor_discardable_allocator_stats(
  Unlock the access when done with the memory, after which Corby may reclaim it.
  Initial contents are unspecified. Allocating may reclaim other unprotected allocations, but never waits.
 
- Returns `COR_BUSY` if there is not enough unprotected memory to satisfy the request.
- Returns `COR_LIMIT_EXCEEDED` if the request can never fit within the allocator's limit.
- Returns `COR_NOT_FOUND` if `allocator` is `NULL` and the process has no default.
-
  @param allocator
  Allocator. Can be `NULL`, which selects the default allocator.
 
@@ -247,6 +247,11 @@ cor_status_t cor_discardable_allocator_stats(
 
  @param access
  Owned access. MUST NOT be `NULL`. Receives `NULL` on failure.
+
+ @returns
+ `COR_BUSY` if there is not enough unprotected memory to satisfy the request.
+ `COR_LIMIT_EXCEEDED` if the request can never fit within the allocator's limit.
+ `COR_NOT_FOUND` if `allocator` is `NULL` and the process has no default.
 */
 cor_status_t cor_discardable_alloc(
     cor_discardable_allocator_t* allocator,
@@ -263,12 +268,14 @@ cor_status_t cor_discardable_alloc(
 
  @discussion Free a weak reference, including one whose memory was already reclaimed.
  Existing accesses stay valid, and the memory is released once the last one is unlocked.
- Returns `COR_BUSY` while a discard callback for this reference is running; retry after it returns.
  Once the call succeeds, no discard callback is running and none can start.
  Only `COR_OK` consumes the reference.
 
  @param reference
  Weak reference. Can be `NULL`, which does nothing.
+
+ @returns
+ `COR_BUSY` while a discard callback for this reference is running; retry after it returns.
 */
 cor_status_t cor_discardable_free(cor_discardable_ref_t* reference);
 
@@ -278,7 +285,7 @@ cor_status_t cor_discardable_free(cor_discardable_ref_t* reference);
  @abstract Lock a discardable allocation.
 
  @discussion Protect an allocation's memory, or report that it was reclaimed.
- Returns `COR_NOT_FOUND` if the memory was reclaimed. The reference stays valid and owned by the caller.
+ A reclaimed reference stays valid and owned by the caller.
  Success says nothing about whether the contents are initialized.
  Several threads can lock the same reference at once.
 
@@ -287,6 +294,9 @@ cor_status_t cor_discardable_free(cor_discardable_ref_t* reference);
 
  @param access
  Owned access. MUST NOT be `NULL`. Receives `NULL` on failure.
+
+ @returns
+ `COR_NOT_FOUND` if the memory was reclaimed.
 */
 cor_status_t cor_discardable_lock(
     const cor_discardable_ref_t* reference,

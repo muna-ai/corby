@@ -9,6 +9,7 @@
 
 #include <dlfcn.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "corby/corby.h"
 
@@ -94,23 +95,67 @@ static int stream(void) {
     CHECK(cor_stream_client_create(NULL, "model", &(cor_stream_client_t*){ NULL }) == COR_NOT_FOUND);
     CHECK(cor_stream_scheduler_set_default(scheduler) == COR_OK);
 
-    cor_stream_client_t* client = NULL;
-    CHECK(cor_stream_client_create(NULL, "model", &client) == COR_OK);
+    // The host sets a label's objectives before its model loads.
     const cor_stream_objective_t objectives[] = {
         { .type = COR_STREAM_OBJECTIVE_TYPE_RATE, .target = { .type = COR_STREAM_VALUE_TYPE_FLOAT64, .data = { .f64 = 30.0 } } },
         { .type = COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT, .target = { .type = COR_STREAM_VALUE_TYPE_INT64, .data = { .i64 = 1 } } }
     };
     // Only the rate objective is scheduled so far.
-    CHECK(cor_stream_client_set_objectives(client, objectives, 2) == COR_UNSUPPORTED);
-    CHECK(cor_stream_client_set_objectives(client, objectives, 1) == COR_OK);
+    CHECK(cor_stream_scheduler_set_objectives(NULL, "model", objectives, 2) == COR_UNSUPPORTED);
+    CHECK(cor_stream_scheduler_set_objectives(NULL, "model", objectives, 1) == COR_OK);
     const cor_stream_objective_t repeated[] = { objectives[0], objectives[0] };
-    CHECK(cor_stream_client_set_objectives(client, repeated, 2) == COR_INVALID_ARGUMENT);
+    CHECK(cor_stream_scheduler_set_objectives(scheduler, "model", repeated, 2) == COR_INVALID_ARGUMENT);
+    CHECK(cor_stream_scheduler_set_objectives(scheduler, "", objectives, 1) == COR_INVALID_ARGUMENT);
+
+    cor_stream_client_t* client = NULL;
+    CHECK(cor_stream_client_create(NULL, "model", &client) == COR_OK);
 
     cor_stream_queue_t* compute = NULL;
     cor_stream_queue_t* transfer = NULL;
     CHECK(cor_stream_queue_create(client, 1, COR_STREAM_TYPE_COMPUTE, 0, &compute) == COR_INVALID_ARGUMENT);
     CHECK(cor_stream_queue_create(client, 0, COR_STREAM_TYPE_COMPUTE, 0, &compute) == COR_OK);
     CHECK(cor_stream_queue_create(client, 0, COR_STREAM_TYPE_TRANSFER, 0, &transfer) == COR_OK);
+
+    // The host reads back what loaded, and what each label is held to.
+    uint64_t generation = 0;
+    CHECK(cor_stream_scheduler_generation(NULL, &generation) == COR_OK && generation > 0);
+    uint32_t count = 0;
+    CHECK(cor_stream_scheduler_clients(NULL, NULL, &count) == COR_OK && count == 1);
+    cor_stream_client_t* observed[4] = { NULL };
+    count = 4;
+    CHECK(cor_stream_scheduler_clients(scheduler, observed, &count) == COR_OK && count == 1);
+    CHECK(observed[0] != NULL && observed[0] != client && observed[1] == NULL);
+    uint64_t id = 0;
+    uint64_t own_id = 0;
+    CHECK(cor_stream_client_id(observed[0], &id) == COR_OK);
+    CHECK(cor_stream_client_id(client, &own_id) == COR_OK && id == own_id);
+    const char* label = NULL;
+    CHECK(cor_stream_client_label(observed[0], &label) == COR_OK);
+    CHECK(label && strcmp(label, "model") == 0);
+    int32_t device_ids[4] = { -1, -1, -1, -1 };
+    // The input count is ignored without an array.
+    uint32_t device_count = 99;
+    CHECK(cor_stream_client_devices(observed[0], NULL, &device_count) == COR_OK && device_count == 1);
+    device_count = 4;
+    CHECK(cor_stream_client_devices(observed[0], device_ids, &device_count) == COR_OK);
+    CHECK(device_count == 1 && device_ids[0] == 0 && device_ids[1] == -1);
+    cor_stream_value_t target;
+    CHECK(cor_stream_client_objective(observed[0], COR_STREAM_OBJECTIVE_TYPE_RATE, &target) == COR_OK);
+    CHECK(target.type == COR_STREAM_VALUE_TYPE_FLOAT64 && target.data.f64 == 30.0);
+    CHECK(cor_stream_client_objective(observed[0], COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT, &target) == COR_NOT_FOUND);
+
+    // An observing handle cannot create queues, and releasing it leaves the
+    // client attached.
+    cor_stream_queue_t* stray = NULL;
+    CHECK(cor_stream_queue_create(observed[0], 0, COR_STREAM_TYPE_COMPUTE, 0, &stray) == COR_INVALID_ARGUMENT);
+
+    // Clearing a label's objectives does not change the generation.
+    CHECK(cor_stream_scheduler_set_objectives(scheduler, "model", NULL, 0) == COR_OK);
+    uint64_t cleared = 0;
+    CHECK(cor_stream_scheduler_generation(scheduler, &cleared) == COR_OK && cleared == generation);
+    CHECK(cor_stream_client_objective(observed[0], COR_STREAM_OBJECTIVE_TYPE_RATE, &target) == COR_NOT_FOUND);
+    CHECK(cor_stream_client_release(observed[0]) == COR_OK);
+    CHECK(cor_stream_scheduler_clients(scheduler, NULL, &count) == COR_OK && count == 1);
 
     cor_stream_work_t* work = NULL;
     CHECK(cor_stream_work_create(7, &work) == COR_OK);

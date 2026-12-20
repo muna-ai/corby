@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <dlfcn.h>
 
 #include "corby/corby.hpp"
@@ -60,19 +61,33 @@ static int stream() {
     CHECK(corby::Client::create("model").status == COR_NOT_FOUND);
     CHECK(scheduler.value.set_default() == COR_OK);
     {
-        auto client = corby::Client::create("model");
-        CHECK(client);
         const auto objectives = std::array{
             corby::objective(COR_STREAM_OBJECTIVE_TYPE_RATE, 30.0),
             corby::objective(COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT, 0.5)
         };
         // Only the rate objective is scheduled so far.
-        CHECK(client.value.set_objectives(objectives) == COR_UNSUPPORTED);
-        CHECK(client.value.set_objectives(std::array{ objectives[0] }) == COR_OK);
+        CHECK(scheduler.value.set_objectives("model", objectives) == COR_UNSUPPORTED);
+        CHECK(scheduler.value.set_objectives("model", std::array{ objectives[0] }) == COR_OK);
+        auto client = corby::Client::create("model");
+        CHECK(client);
         CHECK(client.value.create_queue(1, COR_STREAM_TYPE_COMPUTE).status == COR_INVALID_ARGUMENT);
         auto compute = client.value.create_queue(0, COR_STREAM_TYPE_COMPUTE);
         auto transfer = client.value.create_queue(0, COR_STREAM_TYPE_TRANSFER);
         CHECK(compute && transfer);
+
+        CHECK(scheduler.value.generation());
+        auto clients = scheduler.value.clients();
+        CHECK(clients && clients.value.size() == 1);
+        const auto& observed = clients.value[0];
+        CHECK(observed.id().value == client.value.id().value);
+        const auto label = observed.label();
+        CHECK(label && std::string_view(label.value) == "model");
+        const auto devices = observed.devices();
+        CHECK(devices && devices.value == std::vector<int32_t>{ 0 });
+        const auto rate = observed.objective(COR_STREAM_OBJECTIVE_TYPE_RATE);
+        CHECK(rate && rate.value.data.f64 == 30.0);
+        CHECK(observed.objective(COR_STREAM_OBJECTIVE_TYPE_COMPLETION).status == COR_NOT_FOUND);
+        CHECK(observed.create_queue(0, COR_STREAM_TYPE_COMPUTE).status == COR_INVALID_ARGUMENT);
 
         auto work = corby::Work::create(7);
         CHECK(work);

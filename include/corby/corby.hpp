@@ -28,7 +28,9 @@ struct Result {
     cor_status_t status = COR_INTERNAL;
     T value{};
 
-    explicit operator bool() const noexcept { return status == COR_OK; }
+    explicit operator bool() const noexcept {
+        return status == COR_OK;
+    }
 };
 
 /**
@@ -120,7 +122,13 @@ inline Result<Allocation> allocate(
 ) noexcept {
     cor_discardable_ref_t* reference = nullptr;
     cor_discardable_access_t* access = nullptr;
-    const auto status = cor_discardable_alloc(allocator, bytes, options, &reference, &access);
+    const auto status = cor_discardable_alloc(
+        allocator,
+        bytes,
+        options,
+        &reference,
+        &access
+    );
     return {
         .status = status,
         .value = { .reference = Reference(reference), .access = Access(access) }
@@ -199,26 +207,41 @@ using Dependencies = std::span<const cor_stream_token_t* const>;
 template <std::integral T>
 requires (!std::same_as<T, bool>)
 constexpr Value value(T number) noexcept {
-    return { .type = COR_STREAM_VALUE_TYPE_INT64, .data = { .i64 = static_cast<int64_t>(number) } };
+    return {
+        .type = COR_STREAM_VALUE_TYPE_INT64,
+        .data = { .i64 = static_cast<int64_t>(number) }
+    };
 }
 
 constexpr Value value(float number) noexcept {
-    return { .type = COR_STREAM_VALUE_TYPE_FLOAT32, .data = { .f32 = number } };
+    return {
+        .type = COR_STREAM_VALUE_TYPE_FLOAT32,
+        .data = { .f32 = number }
+    };
 }
 
 constexpr Value value(double number) noexcept {
-    return { .type = COR_STREAM_VALUE_TYPE_FLOAT64, .data = { .f64 = number } };
+    return {
+        .type = COR_STREAM_VALUE_TYPE_FLOAT64,
+        .data = { .f64 = number }
+    };
 }
 
 constexpr Value value(bool flag) noexcept {
-    return { .type = COR_STREAM_VALUE_TYPE_BOOL, .data = { .boolean = flag } };
+    return {
+        .type = COR_STREAM_VALUE_TYPE_BOOL,
+        .data = { .boolean = flag }
+    };
 }
 
 /**
  * The string is borrowed until the value is handed to Corby.
  */
 constexpr Value value(const char* string) noexcept {
-    return { .type = COR_STREAM_VALUE_TYPE_STRING, .data = { .string = string } };
+    return {
+        .type = COR_STREAM_VALUE_TYPE_STRING,
+        .data = { .string = string }
+    };
 }
 
 constexpr cor_stream_objective_t objective(
@@ -306,7 +329,9 @@ class Token {
 public:
     Token() = default;
 
-    const cor_stream_token_t* get() const noexcept { return raw_.get(); }
+    const cor_stream_token_t* get() const noexcept {
+        return raw_.get();
+    }
 
     cor_status_t wait() const noexcept {
         if (!raw_)
@@ -386,9 +411,13 @@ public:
             (void)context.release();
     }
 
-    cor_stream_queue_t* get() const noexcept { return raw_; }
+    cor_stream_queue_t* get() const noexcept {
+        return raw_;
+    }
 
-    explicit operator bool() const noexcept { return raw_ != nullptr; }
+    explicit operator bool() const noexcept {
+        return raw_ != nullptr;
+    }
 
     cor_status_t close() noexcept {
         if (!raw_)
@@ -479,7 +508,15 @@ private:
             return { .status = COR_INTERNAL };
         }
         cor_stream_token_t* token = nullptr;
-        const auto status = cor_stream_submit(raw_, work, after, after_count, Task::call, context, &token);
+        const auto status = cor_stream_submit(
+            raw_,
+            work,
+            after,
+            after_count,
+            Task::call,
+            context,
+            &token
+        );
         if (status != COR_OK) {
             pending_.pop_back();
             return { .status = status };
@@ -495,7 +532,9 @@ private:
 };
 
 /**
- * One loaded model's membership of a scheduler. Destroy its queues first.
+ * A handle to one loaded model's membership of a scheduler. The model's own
+ * handle owns the membership: destroy its queues first. A handle from
+ * Scheduler::clients() only observes it.
  */
 class Client : public Handle<cor_stream_client_t, cor_stream_client_release> {
 public:
@@ -510,16 +549,6 @@ public:
         return { .status = status, .value = Client(raw) };
     }
 
-    cor_status_t set_objectives(std::span<const cor_stream_objective_t> objectives) const noexcept {
-        if (objectives.size() > UINT32_MAX)
-            return COR_INVALID_ARGUMENT;
-        return cor_stream_client_set_objectives(
-            get(),
-            objectives.empty() ? nullptr : objectives.data(),
-            static_cast<uint32_t>(objectives.size())
-        );
-    }
-
     Result<Queue> create_queue(
         int32_t device_id,
         cor_stream_type_t type,
@@ -528,6 +557,47 @@ public:
         cor_stream_queue_t* raw = nullptr;
         const auto status = cor_stream_queue_create(get(), device_id, type, flags, &raw);
         return { .status = status, .value = Queue(raw) };
+    }
+
+    Result<uint64_t> id() const noexcept {
+        Result<uint64_t> result;
+        result.status = cor_stream_client_id(get(), &result.value);
+        return result;
+    }
+
+    /**
+     * The value is nullptr for an unlabeled client, and lives as long as
+     * this handle.
+     */
+    Result<const char*> label() const noexcept {
+        Result<const char*> result;
+        result.status = cor_stream_client_label(get(), &result.value);
+        return result;
+    }
+
+    Result<std::vector<int32_t>> devices() const noexcept {
+        Result<std::vector<int32_t>> result;
+        try {
+            uint32_t count = 0;
+            do {
+                result.value.resize(count);
+                result.status = cor_stream_client_devices(get(), result.value.data(), &count);
+            } while (result.status == COR_OK && count > result.value.size());
+            result.value.resize(count);
+        } catch (...) {
+            result.status = COR_INTERNAL;
+        }
+        return result;
+    }
+
+    /**
+     * A failed result with COR_NOT_FOUND means the client has no objective
+     * of that type.
+     */
+    Result<Value> objective(cor_stream_objective_type_t type) const noexcept {
+        Result<Value> result;
+        result.status = cor_stream_client_objective(get(), type, &result.value);
+        return result;
     }
 };
 
@@ -570,6 +640,70 @@ public:
         const auto status = cor_stream_client_create(get(), label, &raw);
         return { .status = status, .value = Client(raw) };
     }
+
+    /**
+     * Replace the objectives of every client with a label, including
+     * clients created later. An empty list clears them.
+     */
+    cor_status_t set_objectives(
+        const char* label,
+        std::span<const cor_stream_objective_t> objectives
+    ) const noexcept {
+        if (!get() || objectives.size() > UINT32_MAX)
+            return COR_INVALID_ARGUMENT;
+        return cor_stream_scheduler_set_objectives(
+            get(),
+            label,
+            objectives.empty() ? nullptr : objectives.data(),
+            static_cast<uint32_t>(objectives.size())
+        );
+    }
+
+    Result<uint64_t> generation() const noexcept {
+        if (!get())
+            return { .status = COR_INVALID_ARGUMENT };
+        Result<uint64_t> result;
+        result.status = cor_stream_scheduler_generation(get(), &result.value);
+        return result;
+    }
+
+    /**
+     * Handles that observe the scheduler's clients, in the order they were
+     * created.
+     */
+    Result<std::vector<Client>> clients() const noexcept {
+        if (!get())
+            return { .status = COR_INVALID_ARGUMENT };
+        Result<std::vector<Client>> result;
+        std::vector<cor_stream_client_t*> raw;
+        // Handles in raw not yet adopted by result.value.
+        auto release = [&raw] {
+            for (auto* client : raw)
+                (void)cor_stream_client_release(client);
+            raw.clear();
+        };
+        try {
+            uint32_t count = 0;
+            do {
+                release();
+                // Leave room for clients created between the two calls.
+                raw.assign(count + 4, nullptr);
+                count = static_cast<uint32_t>(raw.size());
+                result.status = cor_stream_scheduler_clients(get(), raw.data(), &count);
+                if (result.status != COR_OK)
+                    return result;
+            } while (count > raw.size());
+            raw.resize(count);
+            result.value.reserve(count);
+            for (auto* client : raw)
+                result.value.emplace_back(client);
+            raw.clear();
+        } catch (...) {
+            release();
+            result.status = COR_INTERNAL;
+        }
+        return result;
+    }
 };
 
 /**
@@ -586,7 +720,11 @@ Result<Token> submit(
 ) noexcept {
     if (!work.get())
         return { .status = COR_INVALID_ARGUMENT };
-    return queue.submit_impl(work.get(), dependencies, std::forward<Callable>(enqueue));
+    return queue.submit_impl(
+        work.get(),
+        dependencies,
+        std::forward<Callable>(enqueue)
+    );
 }
 
 template <typename Callable>
@@ -595,7 +733,11 @@ Result<Token> submit(
     Dependencies dependencies,
     Callable&& enqueue
 ) noexcept {
-    return queue.submit_impl(nullptr, dependencies, std::forward<Callable>(enqueue));
+    return queue.submit_impl(
+        nullptr,
+        dependencies,
+        std::forward<Callable>(enqueue)
+    );
 }
 
 template <typename Callable>

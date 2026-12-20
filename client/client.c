@@ -41,9 +41,15 @@ static_assert(COR_ABI_VERSION == 2, "Update the server library name");
     X(cor_stream_scheduler_create)                  \
     X(cor_stream_scheduler_release)                 \
     X(cor_stream_scheduler_set_default)             \
+    X(cor_stream_scheduler_set_objectives)          \
+    X(cor_stream_scheduler_generation)              \
+    X(cor_stream_scheduler_clients)                 \
     X(cor_stream_client_create)                     \
     X(cor_stream_client_release)                    \
-    X(cor_stream_client_set_objectives)             \
+    X(cor_stream_client_id)                         \
+    X(cor_stream_client_label)                      \
+    X(cor_stream_client_devices)                    \
+    X(cor_stream_client_objective)                  \
     X(cor_stream_queue_create)                      \
     X(cor_stream_queue_release)                     \
     X(cor_stream_work_create)                       \
@@ -220,6 +226,81 @@ cor_status_t cor_stream_scheduler_set_default(cor_stream_scheduler_t* scheduler)
     return s ? s->cor_stream_scheduler_set_default(scheduler) : absent_handle(scheduler);
 }
 
+cor_status_t cor_stream_scheduler_set_objectives(
+    cor_stream_scheduler_t* scheduler,
+    const char* label,
+    const cor_stream_objective_t* objectives,
+    uint32_t objective_count
+) {
+    const cor_server_t* s = server();
+    if (s)
+        return s->cor_stream_scheduler_set_objectives(scheduler, label, objectives, objective_count);
+    return scheduler ? COR_INVALID_ARGUMENT : COR_NOT_FOUND;
+}
+
+cor_status_t cor_stream_scheduler_generation(
+    cor_stream_scheduler_t* scheduler,
+    uint64_t* result
+) {
+    const cor_server_t* s = server();
+    if (s)
+        return s->cor_stream_scheduler_generation(scheduler, result);
+    return scheduler ? COR_INVALID_ARGUMENT : COR_NOT_FOUND;
+}
+
+cor_status_t cor_stream_scheduler_clients(
+    cor_stream_scheduler_t* scheduler,
+    cor_stream_client_t** clients,
+    uint32_t* count
+) {
+    const cor_server_t* s = server();
+    if (s)
+        return s->cor_stream_scheduler_clients(scheduler, clients, count);
+    return scheduler ? COR_INVALID_ARGUMENT : COR_NOT_FOUND;
+}
+
+cor_status_t cor_stream_client_id(
+    const cor_stream_client_t* client,
+    uint64_t* result
+) {
+    const cor_server_t* s = server();
+    if (s)
+        return s->cor_stream_client_id(client, result);
+    return COR_INVALID_ARGUMENT;
+}
+
+cor_status_t cor_stream_client_label(
+    const cor_stream_client_t* client,
+    const char** result
+) {
+    const cor_server_t* s = server();
+    if (s)
+        return s->cor_stream_client_label(client, result);
+    return COR_INVALID_ARGUMENT;
+}
+
+cor_status_t cor_stream_client_devices(
+    const cor_stream_client_t* client,
+    int32_t* device_ids,
+    uint32_t* count
+) {
+    const cor_server_t* s = server();
+    if (s)
+        return s->cor_stream_client_devices(client, device_ids, count);
+    return COR_INVALID_ARGUMENT;
+}
+
+cor_status_t cor_stream_client_objective(
+    const cor_stream_client_t* client,
+    cor_stream_objective_type_t type,
+    cor_stream_value_t* result
+) {
+    const cor_server_t* s = server();
+    if (s)
+        return s->cor_stream_client_objective(client, type, result);
+    return COR_INVALID_ARGUMENT;
+}
+
 cor_status_t cor_stream_client_create(
     cor_stream_scheduler_t* scheduler,
     const char* label,
@@ -236,17 +317,6 @@ cor_status_t cor_stream_client_create(
 cor_status_t cor_stream_client_release(cor_stream_client_t* client) {
     const cor_server_t* s = server();
     return s ? s->cor_stream_client_release(client) : absent_handle(client);
-}
-
-cor_status_t cor_stream_client_set_objectives(
-    cor_stream_client_t* client,
-    const cor_stream_objective_t* objectives,
-    uint32_t objective_count
-) {
-    const cor_server_t* s = server();
-    if (s)
-        return s->cor_stream_client_set_objectives(client, objectives, objective_count);
-    return COR_INVALID_ARGUMENT;
 }
 
 cor_status_t cor_stream_queue_create(

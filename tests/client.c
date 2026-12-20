@@ -63,13 +63,28 @@ int main(void) {
     CHECK(cor_stream_scheduler_set_default(NULL) == COR_OK);
     CHECK(cor_stream_scheduler_release(NULL) == COR_OK);
     CHECK(cor_stream_scheduler_release(handle) == COR_INVALID_ARGUMENT);
+    CHECK(cor_stream_scheduler_set_objectives(NULL, "model", NULL, 0) == COR_NOT_FOUND);
+    CHECK(cor_stream_scheduler_set_objectives(handle, "model", NULL, 0) == COR_INVALID_ARGUMENT);
+
+    uint64_t generation = 0;
+    CHECK(cor_stream_scheduler_generation(NULL, &generation) == COR_NOT_FOUND);
+    CHECK(cor_stream_scheduler_generation(handle, &generation) == COR_INVALID_ARGUMENT);
+    uint32_t count = 0;
+    CHECK(cor_stream_scheduler_clients(NULL, NULL, &count) == COR_NOT_FOUND);
+    CHECK(cor_stream_scheduler_clients(handle, NULL, &count) == COR_INVALID_ARGUMENT);
 
     cor_stream_client_t* client = handle;
     CHECK(cor_stream_client_create(NULL, "model", &client) == COR_NOT_FOUND);
     CHECK(client == NULL);
     CHECK(cor_stream_client_create(handle, "model", &client) == COR_INVALID_ARGUMENT);
-    CHECK(cor_stream_client_set_objectives(handle, NULL, 0) == COR_INVALID_ARGUMENT);
     CHECK(cor_stream_client_release(NULL) == COR_OK);
+    uint64_t id = 0;
+    CHECK(cor_stream_client_id(handle, &id) == COR_INVALID_ARGUMENT);
+    const char* label = NULL;
+    CHECK(cor_stream_client_label(handle, &label) == COR_INVALID_ARGUMENT);
+    CHECK(cor_stream_client_devices(handle, NULL, &count) == COR_INVALID_ARGUMENT);
+    cor_stream_value_t target;
+    CHECK(cor_stream_client_objective(handle, COR_STREAM_OBJECTIVE_TYPE_RATE, &target) == COR_INVALID_ARGUMENT);
 
     cor_stream_queue_t* queue = handle;
     CHECK(cor_stream_queue_create(handle, 0, COR_STREAM_TYPE_COMPUTE, 0, &queue) == COR_INVALID_ARGUMENT);

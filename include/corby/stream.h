@@ -62,28 +62,6 @@ typedef enum cor_stream_value_type : uint32_t {
     COR_STREAM_VALUE_TYPE_BOOL       = 4,
     COR_STREAM_VALUE_TYPE_STRING     = 5,
 } cor_stream_value_type_t;
-
-/*!
- @enum cor_stream_objective_type_t
-
- @abstract Objective type.
-
- @discussion What an objective measures, which sets the unit of `cor_stream_objective_t.target`.
-
- @constant COR_STREAM_OBJECTIVE_TYPE_RATE
- Minimum units per second for each session, such as tokens per second.
-
- @constant COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT
- Maximum seconds from a session's start to its first unit, such as time to first token.
-
- @constant COR_STREAM_OBJECTIVE_TYPE_COMPLETION
- Maximum seconds from a session's start to its end, such as embedding latency.
-*/
-typedef enum cor_stream_objective_type : uint32_t {
-    COR_STREAM_OBJECTIVE_TYPE_RATE          = 1,
-    COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT    = 2,
-    COR_STREAM_OBJECTIVE_TYPE_COMPLETION    = 3,
-} cor_stream_objective_type_t;
 #pragma endregion
 
 
@@ -146,8 +124,8 @@ typedef enum cor_stream_objective_type : uint32_t {
  @abstract Stream scheduler.
 
  @discussion Schedules device work from every client on a set of compute devices.
- The host process creates one scheduler and makes it the default, and each model reaches it by passing `NULL`
- when it creates its client.
+ The host process creates one scheduler and makes it the default, and each model 
+ reaches it by passing `NULL` when it creates its client.
 */
 typedef struct cor_stream_scheduler cor_stream_scheduler_t;
 
@@ -226,28 +204,6 @@ typedef struct cor_stream_value {
 } cor_stream_value_t;
 
 /*!
- @struct cor_stream_objective_t
-
- @abstract Client objective.
-
- @discussion A service level a client needs from the scheduler.
-*/
-typedef struct cor_stream_objective {
-
-    /*!
-     @abstract Objective type.
-    */
-    cor_stream_objective_type_t type;
-
-    /*!
-     @abstract Objective target, in the unit set by `type`.
-
-     @discussion MUST be a finite positive `FLOAT32`, `FLOAT64` or `INT64`.
-    */
-    cor_stream_value_t target;
-} cor_stream_objective_t;
-
-/*!
  @typedef cor_stream_enqueue_fn
 
  @abstract Enqueue callback.
@@ -292,60 +248,6 @@ typedef cor_status_t (*cor_stream_enqueue_fn)(
 #pragma endregion
 
 
-#pragma region --Scheduler--
-/*!
- @function cor_stream_scheduler_create
-
- @abstract Create a scheduler.
-
- @discussion Create a scheduler for a set of compute devices.
- A device belongs to at most one scheduler in a process. Returns `COR_CONFLICT` if a device is already bound.
-
- @param device_ids
- Distinct compute device ordinals. Can be `NULL` with a zero `device_count`, which selects every visible device.
-
- @param device_count
- Number of entries in `device_ids`.
-
- @param result
- Created scheduler. MUST NOT be `NULL`. Receives `NULL` on failure.
-*/
-cor_status_t cor_stream_scheduler_create(
-    const int32_t* device_ids,
-    uint32_t device_count,
-    cor_stream_scheduler_t** result
-);
-
-/*!
- @function cor_stream_scheduler_release
-
- @abstract Release a scheduler.
-
- @discussion Release a scheduler.
- Returns `COR_BUSY` while clients or tokens exist, or while it is the default scheduler.
- Only `COR_OK` consumes the handle.
-
- @param scheduler
- Scheduler. Can be `NULL`, which does nothing.
-*/
-cor_status_t cor_stream_scheduler_release(cor_stream_scheduler_t* scheduler);
-
-/*!
- @function cor_stream_scheduler_set_default
-
- @abstract Set the default scheduler.
-
- @discussion Make a scheduler the process's default, which is the scheduler that a `NULL` argument refers to.
- The default MUST be unset before its scheduler can be released.
- Replacing the default affects later calls only. A client stays with the scheduler that created it.
-
- @param scheduler
- Scheduler. Can be `NULL`, which leaves the process with no default.
-*/
-cor_status_t cor_stream_scheduler_set_default(cor_stream_scheduler_t* scheduler);
-#pragma endregion
-
-
 #pragma region --Client--
 /*!
  @function cor_stream_client_create
@@ -353,16 +255,21 @@ cor_status_t cor_stream_scheduler_set_default(cor_stream_scheduler_t* scheduler)
  @abstract Create a client.
 
  @discussion Create a client for one loaded model.
- Returns `COR_NOT_FOUND` if `scheduler` is `NULL` and the process has no default.
+ Clients cannot set their own objectives.
 
  @param scheduler
  Scheduler. Can be `NULL`, which selects the default scheduler.
 
  @param label
- Model name for diagnostics. Can be `NULL`.
+ Stable model identifier, such as a predictor tag.
+ Can be `NULL` or empty, which leaves the client unlabeled.
+ An unlabeled client is scheduled without objectives.
 
  @param result
  Created client. MUST NOT be `NULL`. Receives `NULL` on failure.
+
+ @returns
+ `COR_NOT_FOUND` if `scheduler` is `NULL` and the process has no default.
 */
 cor_status_t cor_stream_client_create(
     cor_stream_scheduler_t* scheduler,
@@ -375,39 +282,15 @@ cor_status_t cor_stream_client_create(
 
  @abstract Release a client.
 
- @discussion Release a client.
- Returns `COR_BUSY` while it has queues. Only `COR_OK` consumes the handle.
+ @discussion Release a client handle.
 
  @param client
  Client. Can be `NULL`, which does nothing.
+
+ @returns
+ `COR_BUSY` while the client has queues.
 */
 cor_status_t cor_stream_client_release(cor_stream_client_t* client);
-
-/*!
- @function cor_stream_client_set_objectives
-
- @abstract Set the client objectives.
-
- @discussion Replace a client's objectives. A client can hold at most one objective of each type.
- The call can be made while the client is submitting work.
- Returns `COR_INVALID_ARGUMENT` for a repeated or unknown type, or an invalid target.
- Returns `COR_UNSUPPORTED` for a type the scheduler does not support.
- On failure the client's objectives are unchanged.
-
- @param client
- Client.
-
- @param objectives
- Objectives. Can be `NULL` with a zero `objective_count`, which clears them.
-
- @param objective_count
- Number of entries in `objectives`.
-*/
-cor_status_t cor_stream_client_set_objectives(
-    cor_stream_client_t* client,
-    const cor_stream_objective_t* objectives,
-    uint32_t objective_count
-);
 #pragma endregion
 
 
@@ -421,7 +304,7 @@ cor_status_t cor_stream_client_set_objectives(
  A client can hold any number of queues.
 
  @param client
- Client.
+ Client, from `cor_stream_client_create`.
 
  @param device_id
  Compute device ordinal. MUST belong to the client's scheduler.
@@ -496,8 +379,8 @@ void cor_stream_work_release(cor_stream_work_t* work);
  @abstract Set a work metadata entry.
 
  @discussion Set or replace a metadata entry.
- Keys that begin with `cor.` are reserved. Returns `COR_INVALID_ARGUMENT` for a reserved key that is not defined by
- a `COR_STREAM_KEY_*` constant, or that is set with a value type other than its documented type.
+ Keys that begin with `cor.` are reserved, and each is defined by 
+ a `COR_STREAM_KEY_*` constant with a documented value type. 
  Other keys are the client's own, and describe the shape of the work.
 
  @param work
@@ -508,6 +391,11 @@ void cor_stream_work_release(cor_stream_work_t* work);
 
  @param value
  Entry value.
+
+ @returns
+ `COR_INVALID_ARGUMENT` for a reserved key that is not defined by 
+ a `COR_STREAM_KEY_*` constant, or that is set with
+ a value type other than its documented type.
 */
 cor_status_t cor_stream_work_set(
     cor_stream_work_t* work,
@@ -524,8 +412,8 @@ cor_status_t cor_stream_work_set(
  @abstract Submit work to a queue.
 
  @discussion Submit an enqueue callback to a queue.
- The call returns once the submission is accepted, without waiting for it to run. The callback's status is
- reported through the token. Returns `COR_BUSY` if the queue is full. A rejected callback never runs.
+ The call returns once the submission is accepted, without waiting for it to run. 
+ The callback's status is reported through the token. A rejected callback never runs.
 
  The submission executes on the device after its queue's earlier submissions and after each prerequisite.
  If a prerequisite fails, the callback is skipped and the failure is reported through its token.
@@ -553,6 +441,9 @@ cor_status_t cor_stream_work_set(
 
  @param result
  Submission token. Can be `NULL`. Receives `NULL` on failure.
+
+ @returns
+ `COR_BUSY` if the queue is full.
 */
 cor_status_t cor_stream_submit(
     cor_stream_queue_t* queue,
@@ -569,12 +460,15 @@ cor_status_t cor_stream_submit(
 
  @abstract Wait for a submission.
 
- @discussion Wait for a submission to complete on the device, then return its status.
- A skipped submission returns its prerequisite's error. If completion cannot be confirmed, memory accessed by the
- device MUST remain valid. Enqueue callbacks MUST NOT call this function.
+ @discussion Wait for a submission to complete on the device.
+ If completion cannot be confirmed, memory accessed by the device MUST remain valid.
+ Enqueue callbacks MUST NOT call this function.
 
  @param token
  Submission token.
+
+ @returns
+ The status of the submission's callback, or its prerequisite's error if the submission was skipped.
 */
 cor_status_t cor_stream_token_wait(const cor_stream_token_t* token);
 

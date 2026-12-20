@@ -8,6 +8,7 @@
 #include "corby/types.h"
 #include "corby/discardable.h"
 #include "corby/stream.h"
+#include "corby/stream_scheduler.h"
 
 #ifdef __cplusplus
 extern "C" {

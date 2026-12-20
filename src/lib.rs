@@ -13,7 +13,7 @@
 //! Unset a default before releasing it. Dropping a handle that the server
 //! still considers busy leaves the native object alive.
 
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::fmt;
 use std::mem::ManuallyDrop;
 use std::ptr::{null, null_mut, NonNull};
@@ -22,9 +22,41 @@ use std::ptr::{null, null_mut, NonNull};
 pub const ABI_VERSION: u32 = 2;
 
 mod sys {
-    use std::ffi::c_void;
+    use std::ffi::{c_char, c_void};
 
     use super::MemoryStats;
+
+    pub const OBJECTIVE_RATE: u32 = 1;
+    pub const OBJECTIVE_FIRST_UNIT: u32 = 2;
+    pub const OBJECTIVE_COMPLETION: u32 = 3;
+    pub const VALUE_FLOAT32: u32 = 1;
+    pub const VALUE_FLOAT64: u32 = 2;
+    pub const VALUE_INT64: u32 = 3;
+
+    /// cor_stream_value_t.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Value {
+        pub type_: u32,
+        pub data: Data,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub union Data {
+        pub i64_: i64,
+        pub f32_: f32,
+        pub f64_: f64,
+        pub boolean: bool,
+        pub string: *const c_char,
+    }
+
+    /// cor_stream_objective_t.
+    #[repr(C)]
+    pub struct Objective {
+        pub type_: u32,
+        pub target: Value,
+    }
 
     extern "C" {
         pub fn cor_abi_version() -> u32;
@@ -35,6 +67,19 @@ mod sys {
         pub fn cor_stream_scheduler_create(device_ids: *const i32, device_count: u32, result: *mut *mut c_void) -> i32;
         pub fn cor_stream_scheduler_release(scheduler: *mut c_void) -> i32;
         pub fn cor_stream_scheduler_set_default(scheduler: *mut c_void) -> i32;
+        pub fn cor_stream_scheduler_set_objectives(
+            scheduler: *mut c_void,
+            label: *const c_char,
+            objectives: *const Objective,
+            objective_count: u32,
+        ) -> i32;
+        pub fn cor_stream_scheduler_generation(scheduler: *mut c_void, result: *mut u64) -> i32;
+        pub fn cor_stream_scheduler_clients(scheduler: *mut c_void, clients: *mut *mut c_void, count: *mut u32) -> i32;
+        pub fn cor_stream_client_release(client: *mut c_void) -> i32;
+        pub fn cor_stream_client_id(client: *const c_void, result: *mut u64) -> i32;
+        pub fn cor_stream_client_label(client: *const c_void, result: *mut *const c_char) -> i32;
+        pub fn cor_stream_client_devices(client: *const c_void, device_ids: *mut i32, count: *mut u32) -> i32;
+        pub fn cor_stream_client_objective(client: *const c_void, type_: u32, result: *mut Value) -> i32;
     }
 }
 
@@ -154,6 +199,89 @@ impl Drop for Allocator {
     }
 }
 
+/// A service level the clients of a label need. See cor_stream_objective_t.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Objective {
+    /// Units per second for each session, at least.
+    Rate(f64),
+    /// Seconds from a session's start to its first unit, at most.
+    FirstUnit(f64),
+    /// Seconds from a session's start to its end, at most.
+    Completion(f64),
+}
+
+impl Objective {
+    fn raw(self) -> sys::Objective {
+        let (type_, target) = match self {
+            Self::Rate(target)       => (sys::OBJECTIVE_RATE, target),
+            Self::FirstUnit(target)  => (sys::OBJECTIVE_FIRST_UNIT, target),
+            Self::Completion(target) => (sys::OBJECTIVE_COMPLETION, target),
+        };
+        sys::Objective {
+            type_,
+            target: sys::Value { type_: sys::VALUE_FLOAT64, data: sys::Data { f64_: target } },
+        }
+    }
+}
+
+/// One model attached to a scheduler.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClientInfo {
+    /// Unique within the scheduler, and never reused.
+    pub id: u64,
+    /// The label the model registered under, such as its predictor tag.
+    pub label: Option<String>,
+    /// Devices the model has queues on, ascending.
+    pub devices: Vec<i32>,
+    /// What the model is being held to, from its label.
+    pub objectives: Vec<Objective>,
+}
+
+/// Read a client through a native handle.
+unsafe fn client_info(client: *const c_void) -> Result<ClientInfo> {
+    let mut id = 0;
+    check(sys::cor_stream_client_id(client, &mut id))?;
+    let mut label: *const c_char = null();
+    check(sys::cor_stream_client_label(client, &mut label))?;
+    let mut devices = Vec::new();
+    let mut count = 0;
+    loop {
+        devices.resize(count as usize, 0);
+        let capacity = count;
+        check(sys::cor_stream_client_devices(client, devices.as_mut_ptr(), &mut count))?;
+        if count <= capacity {
+            devices.truncate(count as usize);
+            break;
+        }
+    }
+    let mut objectives = Vec::new();
+    for type_ in [sys::OBJECTIVE_RATE, sys::OBJECTIVE_FIRST_UNIT, sys::OBJECTIVE_COMPLETION] {
+        let mut target = sys::Value { type_: 0, data: sys::Data { i64_: 0 } };
+        match check(sys::cor_stream_client_objective(client, type_, &mut target)) {
+            Ok(()) => {}
+            Err(Error(Status::NotFound)) => continue,
+            Err(error) => return Err(error),
+        }
+        let target = match target.type_ {
+            sys::VALUE_FLOAT32 => f64::from(target.data.f32_),
+            sys::VALUE_FLOAT64 => target.data.f64_,
+            sys::VALUE_INT64 => target.data.i64_ as f64,
+            _ => return Err(Error(Status::Internal)),
+        };
+        objectives.push(match type_ {
+            sys::OBJECTIVE_RATE => Objective::Rate(target),
+            sys::OBJECTIVE_FIRST_UNIT => Objective::FirstUnit(target),
+            _ => Objective::Completion(target),
+        });
+    }
+    Ok(ClientInfo {
+        id,
+        label: (!label.is_null()).then(|| CStr::from_ptr(label).to_string_lossy().into_owned()),
+        devices,
+        objectives,
+    })
+}
+
 /// Schedules the stream work of every model on a set of CUDA devices.
 #[derive(Debug)]
 pub struct Scheduler {
@@ -183,6 +311,54 @@ impl Scheduler {
     /// Leave the process with no default scheduler.
     pub fn unset_default() -> Result<()> {
         check(unsafe { sys::cor_stream_scheduler_set_default(null_mut()) })
+    }
+
+    /// Replace the objectives of every model with a label, including models
+    /// that load later. An empty slice clears them.
+    pub fn set_objectives(
+        &self,
+        label: &str,
+        objectives: &[Objective]
+    ) -> Result<()> {
+        let label = CString::new(label).map_err(|_| Error(Status::InvalidArgument))?;
+        let count = u32::try_from(objectives.len()).map_err(|_| Error(Status::InvalidArgument))?;
+        let raw: Vec<sys::Objective> = objectives.iter().map(|objective| objective.raw()).collect();
+        let pointer = if raw.is_empty() { null() } else { raw.as_ptr() };
+        check(unsafe { sys::cor_stream_scheduler_set_objectives(self.raw.as_ptr(), label.as_ptr(), pointer, count) })
+    }
+
+    /// Changes whenever a model attaches, detaches, or starts or stops using
+    /// a device.
+    pub fn generation(&self) -> Result<u64> {
+        let mut generation = 0;
+        check(unsafe { sys::cor_stream_scheduler_generation(self.raw.as_ptr(), &mut generation) })?;
+        Ok(generation)
+    }
+
+    /// The models attached to the scheduler, in the order they attached.
+    pub fn clients(&self) -> Result<Vec<ClientInfo>> {
+        let mut handles: Vec<*mut c_void> = Vec::new();
+        let mut count = 0;
+        loop {
+            // Leave room for models that attach between the two calls.
+            handles.resize(count as usize + 4, null_mut());
+            let capacity = handles.len() as u32;
+            count = capacity;
+            let status = unsafe { sys::cor_stream_scheduler_clients(self.raw.as_ptr(), handles.as_mut_ptr(), &mut count) };
+            check(status)?;
+            if count <= capacity {
+                handles.truncate(count as usize);
+                break;
+            }
+            for handle in handles.drain(..) {
+                unsafe { sys::cor_stream_client_release(handle) };
+            }
+        }
+        let clients = handles.iter().map(|&handle| unsafe { client_info(handle) }).collect();
+        for handle in handles {
+            unsafe { sys::cor_stream_client_release(handle) };
+        }
+        clients
     }
 
     /// Release the scheduler. On failure, such as while it is the default
@@ -230,6 +406,14 @@ mod tests {
         assert_eq!(Scheduler::new(&[]).unwrap_err(), Error(Status::Conflict));
         assert_eq!(Scheduler::new(&[0]).unwrap_err(), Error(Status::Conflict));
         assert_eq!(Scheduler::new(&[0, 0]).unwrap_err(), Error(Status::InvalidArgument));
+        scheduler.set_objectives("model", &[Objective::Rate(30.0)]).unwrap();
+        assert_eq!(
+            scheduler.set_objectives("model", &[Objective::Completion(1.0)]).unwrap_err(),
+            Error(Status::Unsupported)
+        );
+        assert_eq!(scheduler.set_objectives("", &[]).unwrap_err(), Error(Status::InvalidArgument));
+        assert!(scheduler.clients().unwrap().is_empty());
+        assert_eq!(scheduler.generation().unwrap(), 0);
         scheduler.set_default().unwrap();
         let (scheduler, error) = scheduler.release().unwrap_err();
         assert_eq!(error, Error(Status::Busy));

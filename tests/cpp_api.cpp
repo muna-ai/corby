@@ -25,7 +25,21 @@ cor_status_t corby_cpp_host() {
         return scheduler.status;
     if (const auto status = scheduler.value.set_default(); status != COR_OK)
         return status;
+    const auto objectives = std::array{
+        corby::objective(COR_STREAM_OBJECTIVE_TYPE_RATE, 30.0),
+        corby::objective(COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT, 0.5)
+    };
+    (void)scheduler.value.set_objectives("model", objectives);
     auto client = scheduler.value.create_client("host");
+    (void)scheduler.value.generation();
+    if (auto clients = scheduler.value.clients()) {
+        for (const auto& observed : clients.value) {
+            (void)observed.id();
+            (void)observed.label();
+            (void)observed.devices();
+            (void)observed.objective(COR_STREAM_OBJECTIVE_TYPE_RATE);
+        }
+    }
     (void)allocator.value.stats();
     (void)allocator.value.allocate(4096);
 
@@ -47,11 +61,6 @@ cor_status_t corby_cpp_model() {
     auto client = corby::Client::create("model");
     if (!client)
         return client.status;
-    const auto objectives = std::array{
-        corby::objective(COR_STREAM_OBJECTIVE_TYPE_RATE, 30.0),
-        corby::objective(COR_STREAM_OBJECTIVE_TYPE_FIRST_UNIT, 0.5)
-    };
-    (void)client.value.set_objectives(objectives);
 
     auto compute = client.value.create_queue(0, COR_STREAM_TYPE_COMPUTE);
     auto transfer = client.value.create_queue(0, COR_STREAM_TYPE_TRANSFER);
