@@ -11,3 +11,6 @@ include = ["/src", "/include", "/build.rs", "/Cargo.toml"]
 
 [lib]
 name = "corby"
+
+[build-dependencies]
+ureq = "3"
