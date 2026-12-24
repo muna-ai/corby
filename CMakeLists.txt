@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Corby VERSION 0.0.2 LANGUAGES C CXX)
+project(Corby VERSION 0.0.3 LANGUAGES C CXX)
 
 option(CORBY_BUILD_TESTS "Build the client tests" ON)
 set(CORBY_SERVER_LIBRARY "" CACHE FILEPATH "Server library to test the client against")
