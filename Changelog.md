@@ -1,3 +1,6 @@
+## 0.0.4
+*INCOMPLETE*
+
 ## 0.0.3
 + Improved handling of clients with a `COR_STREAM_OBJECTIVE_TYPE_RATE` objective.
 + Fixed `cor_discardable_alloc` blocking multiple threads for milliseconds when arena is nearly full.
